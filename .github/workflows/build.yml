@@ -1,0 +1,99 @@
+name: Build packages
+
+# Every top-level directory with a PKGBUILD is a package. On push, the packages
+# whose directories changed are built and published to the [czak] pacman repo,
+# which lives as assets of the "latest" GitHub release.
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Directories to build, space-separated (empty = all)
+        required: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.detect.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: detect
+        env:
+          MANUAL: ${{ inputs.packages }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            dirs=${MANUAL:-$(git ls-files)}
+          else
+            # Fall back to everything if the previous commit is unknown (new branch, force push)
+            dirs=$(git diff --name-only "$BEFORE" HEAD) || dirs=$(git ls-files)
+          fi
+          packages=$(for d in $dirs; do d=${d%%/*}; [[ -f $d/PKGBUILD ]] && echo "$d"; done | sort -u)
+          echo "Packages to build: ${packages:-none}"
+          echo "packages=$(jq -cn '$ARGS.positional' --args $packages)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.detect.outputs.packages) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare build environment
+        run: |
+          pacman -Syu --noconfirm git
+          echo 'OPTIONS+=(!debug)' > /etc/makepkg.conf.d/ci.conf
+          echo "MAKEFLAGS=-j$(nproc)" >> /etc/makepkg.conf.d/ci.conf
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder .
+
+      - name: Build
+        working-directory: ${{ matrix.package }}
+        run: |
+          shopt -s nullglob
+          for key in keys/pgp/*.asc; do sudo -u builder gpg --import "$key"; done
+          sudo -u builder makepkg --syncdeps --noconfirm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.package }}
+          path: ${{ matrix.package }}/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    needs: [detect, build]
+    # Run even when nothing was built (e.g. a package was deleted) or some builds failed
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    concurrency: publish
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: pacman -Syu --noconfirm github-cli
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: new-packages
+          merge-multiple: true
+
+      - run: .github/scripts/publish.sh new-packages

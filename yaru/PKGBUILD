@@ -1,0 +1,45 @@
+# Maintainer: Łukasz Adamczak <lukasz@czak.pl>
+# Based on AUR "yaru" by drakkan and Chris Billington,
+# trimmed down to just the GTK and icon themes.
+
+pkgbase=yaru
+pkgname=(yaru-gtk-theme yaru-icon-theme)
+pkgver=26.04.5.1ubuntu
+pkgrel=1
+pkgdesc="Yaru default Ubuntu theme"
+arch=(any)
+url="https://github.com/ubuntu/yaru"
+license=(GPL-3.0-or-later CC-BY-SA-4.0)
+makedepends=(meson sassc)
+source=("$pkgbase-$pkgver.tar.gz::https://github.com/ubuntu/yaru/archive/$pkgver.tar.gz")
+sha256sums=('4e35b71d37aedb44302c811f63d325f4abd7699961f76f130323b361d4c6a7d7')
+
+build() {
+  arch-meson "$pkgbase-$pkgver" build \
+    -Dgtk=true \
+    -Dicons=true \
+    -Dgnome-shell=false \
+    -Dgtksourceview=false \
+    -Dmetacity=false \
+    -Dsounds=false \
+    -Dsessions=false
+  meson compile -C build
+}
+
+package_yaru-gtk-theme() {
+  pkgdesc="Yaru default Ubuntu GTK theme"
+  depends=(gtk3)
+  optdepends=('gtk-engine-murrine: GTK2 theme support'
+              'gnome-themes-extra: GTK2 theme support')
+
+  meson install -C build --destdir "$pkgdir" --quiet
+  rm -r "$pkgdir/usr/share/icons"
+}
+
+package_yaru-icon-theme() {
+  pkgdesc="Yaru default Ubuntu icon theme"
+  depends=(hicolor-icon-theme gtk-update-icon-cache librsvg)
+
+  meson install -C build --destdir "$pkgdir" --quiet
+  rm -r "$pkgdir/usr/share/themes"
+}
