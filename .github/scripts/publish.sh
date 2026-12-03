@@ -21,8 +21,15 @@ assets() { gh release view "$tag" --json assets --jq '.assets[].name'; }
 
 # 1. Make sure the release exists
 if ! gh release view "$tag" >/dev/null 2>&1; then
-  gh release create "$tag" --latest --title "[$repo] pacman repository" \
-    --notes "Server = https://github.com/$GH_REPO/releases/download/$tag"
+  gh release create "$tag" --latest --title "[$repo] pacman repository" --notes-file - <<EOF
+Add to \`/etc/pacman.conf\`:
+
+\`\`\`ini
+[$repo]
+SigLevel = Optional TrustAll
+Server = https://github.com/$GH_REPO/releases/download/$tag
+\`\`\`
+EOF
 fi
 
 # 2. Fetch the current database (pacman reads it as $repo.db, repo-add wants .db.tar.gz)
