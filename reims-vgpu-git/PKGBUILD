@@ -1,18 +1,21 @@
-# Based on the Arch Linux qemu package (split layout, file placement, bridge helper).
+# Reims (https://github.com/steelbrain/reims-vgpu): a paravirtual Apple GPU for macOS
+# guests (Metal in the guest, run on the host's Vulkan), and the QEMU it needs: its fork
+# (submodule vendor/qemu, pinned by Reims) with reims-graphics-pci and Reims' Rust
+# library linked in statically, plus vnc-refresh.patch (QEMU_VNC_REFRESH_MS).
 #
-# QEMU from Reims (https://github.com/steelbrain/reims-vgpu): its QEMU fork with
-# reims-graphics-pci, a paravirtual Apple GPU (Metal in a macOS guest, run on the
-# host's Vulkan), plus vnc-refresh.patch (QEMU_VNC_REFRESH_MS). Only what macOS VMs
-# under kvmac need (x86_64 system emulator, KVM, VNC, PipeWire audio, bridge
-# networking, qemu-img), plus what typical Linux guests use: SDL/GTK/OpenGL displays,
-# virtio-gpu (+virgl), user networking (slirp), USB host passthrough. Loadable modules
-# are split into packages as in Arch. Each package is renamed with
-# a -reims-git suffix and replaces the stock package of the same base name; paths are
-# unchanged. Also ships Reims' option ROM (/usr/share/qemu/ReimsGraphics.rom) and
-# its guest kexts (/usr/share/reims-vgpu/kexts), from the same commit.
+# One build, two kinds of packages:
+# - reims-vgpu-git: Reims' runtime files outside QEMU (stage helper reims-vgpu-compile,
+#   option ROM, guest kexts). Optional for qemu-system-x86-reims-git: needed only for
+#   -device reims-graphics-pci.
+# - qemu-*-reims-git: the fork, split like Arch's qemu (based on its PKGBUILD); each
+#   replaces the stock package of the same base name, paths unchanged. Covers macOS VMs
+#   under kvmac and typical Linux guests (SDL/GTK/OpenGL, virtio-gpu + virgl, slirp,
+#   USB host); loadable modules get their own packages, as in Arch.
+# One pkgver for all: Reims' version and commit, since Reims pins the QEMU commit.
 
-pkgbase=qemu-reims-git
+pkgbase=reims-vgpu-git
 pkgname=(
+  reims-vgpu-git
   qemu-common-reims-git
   qemu-img-reims-git
   qemu-system-x86-reims-git
@@ -33,9 +36,9 @@ pkgname=(
   qemu-ui-opengl-reims-git
   qemu-ui-sdl-reims-git
 )
-pkgver=11.1.90.r8823.g0dc2233
+pkgver=0.1.0.r8823.g0dc2233
 pkgrel=1
-pkgdesc="QEMU with Reims' paravirtual Apple GPU (reims-graphics-pci)"
+pkgdesc="Reims paravirtual Apple GPU and its QEMU fork"
 arch=(x86_64)
 url="https://github.com/steelbrain/reims-vgpu"
 license=('GPL-2.0-only' 'LGPL-2.1-or-later')
@@ -113,10 +116,11 @@ prepare() {
   cargo fetch   # Cargo.lock upstream lacks metal2vulkan; cargo adds it
 }
 
-# <QEMU version of the fork>.r<Reims commits>.g<Reims commit>
+# <Reims workspace version>.r<Reims commits>.g<Reims commit>
 pkgver() {
   cd reims-vgpu
-  printf '%s.r%s.g%s' "$(cat vendor/qemu/VERSION)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  printf '%s.r%s.g%s' "$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
 build() {
@@ -180,7 +184,7 @@ _install_all() {
   rm -rf "$r/usr/lib/qemu/vhost-user-gpu" "$r/usr/share/qemu/vhost-user/50-qemu-gpu.json" "$r/usr/share/qemu/trace-events-all"
   find "$r" -name .buildinfo -delete
 
-  # Reims: stage helper beside the binary, option ROM, guest kexts
+  # Reims (package reims-vgpu-git): stage helper beside the QEMU binary, option ROM, guest kexts
   install -Dm755 "$srcdir/target/dist-vulkan/bin/reims-vgpu-compile" "$r/usr/bin/reims-vgpu-compile"
   install -Dm644 "$srcdir/reims-vgpu/firmware/prebuilt/ReimsGraphics.rom" "$r/usr/share/qemu/ReimsGraphics.rom"
   local k
@@ -198,8 +202,8 @@ _install_all() {
   (
     cd "$r"
     _pick qemu-img-reims-git usr/bin/qemu-{img,io,nbd,storage-daemon}
-    _pick qemu-system-x86-reims-git usr/bin/qemu-system-x86_64 usr/bin/reims-vgpu-compile \
-      usr/share/qemu/ReimsGraphics.rom usr/share/reims-vgpu
+    _pick reims-vgpu-git usr/bin/reims-vgpu-compile usr/share/qemu/ReimsGraphics.rom usr/share/reims-vgpu
+    _pick qemu-system-x86-reims-git usr/bin/qemu-system-x86_64
     _pick qemu-system-x86-firmware-reims-git usr/share/qemu/{kvmvapic,{linuxboot,multiboot}_dma,pvh}.bin usr/share/qemu/qboot.rom
     _pick qemu-audio-pipewire-reims-git usr/lib/qemu/audio-pipewire.so
     _pick qemu-audio-sdl-reims-git usr/lib/qemu/audio-sdl.so
@@ -224,10 +228,21 @@ _licenses() {
   install -Dm644 "$srcdir/reims-vgpu/vendor/qemu/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
 
-_replace() {   # provides/conflicts/replaces the stock package of the same base name
+_qemuver() { cat "$srcdir/reims-vgpu/vendor/qemu/VERSION"; }
+
+_replace() {   # provides/conflicts the stock package of the same base name, at the fork's QEMU version
   local stock=${pkgname%-reims-git}
-  provides=("$stock=${pkgver%%.r*}" "$@")
+  provides=("$stock=$(_qemuver)" "$@")
   conflicts=("$stock")
+}
+
+package_reims-vgpu-git() {
+  pkgdesc="Reims paravirtual Apple GPU: stage helper, option ROM and macOS guest kexts"
+  license=('GPL-2.0-or-later OR LGPL-3.0-or-later')
+  depends=(glibc libgcc)
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  install -Dm644 "$srcdir/reims-vgpu/LICENSE" "$srcdir/reims-vgpu/LICENSES/"* -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
 
 package_qemu-common-reims-git() {
@@ -259,7 +274,10 @@ package_qemu-system-x86-reims-git() {
     vulkan-icd-loader vulkan-driver
     wayland libxkbcommon   # loaded by Reims' SDL3 window
   )
-  optdepends=('libdecor: client-side window decorations for the Reims window')
+  optdepends=(
+    'reims-vgpu-git: for -device reims-graphics-pci (stage helper, option ROM)'
+    'libdecor: client-side window decorations for the Reims window'
+  )
   _replace
   _install_all
   cp -a "$srcdir/$pkgname/." "$pkgdir/"
@@ -282,7 +300,7 @@ package_qemu-base-reims-git() {
     "qemu-img-reims-git=$pkgver-$pkgrel"
     "qemu-system-x86-reims-git=$pkgver-$pkgrel"
   )
-  _replace "qemu=${pkgver%%.r*}"
+  _replace "qemu=$(_qemuver)"
   _licenses
 }
 
