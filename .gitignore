@@ -9,3 +9,4 @@
 *.tar
 */pkg/
 */src/
+*.log

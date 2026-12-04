@@ -1,0 +1,402 @@
+# Based on the Arch Linux qemu package (split layout, file placement, bridge helper).
+#
+# QEMU from Reims (https://github.com/steelbrain/reims-vgpu): its QEMU fork with
+# reims-graphics-pci, a paravirtual Apple GPU (Metal in a macOS guest, run on the
+# host's Vulkan), plus vnc-refresh.patch (QEMU_VNC_REFRESH_MS). Only what macOS VMs
+# under kvmac need (x86_64 system emulator, KVM, VNC, PipeWire audio, bridge
+# networking, qemu-img), plus what typical Linux guests use: SDL/GTK/OpenGL displays,
+# virtio-gpu (+virgl), user networking (slirp), USB host passthrough. Loadable modules
+# are split into packages as in Arch. Each package is renamed with
+# a -reims-git suffix and replaces the stock package of the same base name; paths are
+# unchanged. Also ships Reims' option ROM (/usr/share/qemu/ReimsGraphics.rom) and
+# its guest kexts (/usr/share/reims-vgpu/kexts), from the same commit.
+
+pkgbase=qemu-reims-git
+pkgname=(
+  qemu-common-reims-git
+  qemu-img-reims-git
+  qemu-system-x86-reims-git
+  qemu-system-x86-firmware-reims-git
+  qemu-base-reims-git
+  qemu-audio-pipewire-reims-git
+  qemu-audio-sdl-reims-git
+  qemu-hw-display-virtio-gpu-reims-git
+  qemu-hw-display-virtio-gpu-gl-reims-git
+  qemu-hw-display-virtio-gpu-pci-reims-git
+  qemu-hw-display-virtio-gpu-pci-gl-reims-git
+  qemu-hw-display-virtio-vga-reims-git
+  qemu-hw-display-virtio-vga-gl-reims-git
+  qemu-hw-usb-host-reims-git
+  qemu-hw-uefi-vars-reims-git
+  qemu-ui-egl-headless-reims-git
+  qemu-ui-gtk-reims-git
+  qemu-ui-opengl-reims-git
+  qemu-ui-sdl-reims-git
+)
+pkgver=11.1.90.r8823.g0dc2233
+pkgrel=1
+pkgdesc="QEMU with Reims' paravirtual Apple GPU (reims-graphics-pci)"
+arch=(x86_64)
+url="https://github.com/steelbrain/reims-vgpu"
+license=('GPL-2.0-only' 'LGPL-2.1-or-later')
+makedepends=(
+  git
+  rustup
+  meson
+  ninja
+  python
+  glib2-devel
+  pixman
+  libpipewire
+  libaio
+  liburing
+  libseccomp
+  libcap-ng
+  libjpeg-turbo
+  libpng
+  zstd
+  vulkan-headers
+  libslirp
+  libusb
+  sdl2
+  gtk3
+  libepoxy
+  mesa
+  virglrenderer
+)
+options=(!lto !debug)
+source=(
+  "reims-vgpu::git+https://github.com/steelbrain/reims-vgpu.git"
+  "qemu-reims-vgpu::git+https://github.com/steelbrain/qemu-reims-vgpu.git"
+  vnc-refresh.patch
+  bridge.conf
+  qemu-sysusers.conf
+)
+sha256sums=('SKIP'
+            'SKIP'
+            '7e2368728b026268426262fafda70266907aa558601565d9e99240b440ea913d'
+            '13deacdf79d5afb01c48984cc3cd5291341ca5b28d43298e804dc511ce581895'
+            '3a7cb1b2b2c41ab3267dee306a6fa675cf5e5c675340c704967733dff3c4a4e3')
+
+_kexts=(Graft ReimsGraphics RgfxGate)
+
+# move files from the full install into a split package's tree
+_pick() {
+  local p="$1" f d; shift
+  for f; do
+    d="$srcdir/$p/${f#$srcdir/root/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+  done
+}
+
+prepare() {
+  cd reims-vgpu
+  git submodule init vendor/qemu
+  git config submodule.vendor/qemu.url "$srcdir/qemu-reims-vgpu"
+  git -c protocol.file.allow=always submodule update vendor/qemu
+  git -C vendor/qemu reset -q --hard && git -C vendor/qemu clean -qfdx   # a re-run starts clean
+  (cd vendor/qemu && patch -p0 < "$srcdir/vnc-refresh.patch")
+
+  # Rust: the toolchain pinned by rust-toolchain.toml, through rustup
+  export CARGO_TARGET_DIR="$srcdir/target"
+  rustup toolchain install   # the one rust-toolchain.toml names (a clean CI container has none)
+  cargo fetch   # Cargo.lock upstream lacks metal2vulkan; cargo adds it
+}
+
+# <QEMU version of the fork>.r<Reims commits>.g<Reims commit>
+pkgver() {
+  cd reims-vgpu
+  printf '%s.r%s.g%s' "$(cat vendor/qemu/VERSION)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cd reims-vgpu
+  export CARGO_TARGET_DIR="$srcdir/target"
+  export XDG_CACHE_HOME="$srcdir/cache"
+  # The Makefile adds --target-list=x86_64-softmmu --enable-reims-vgpu --disable-docs.
+  local configure_options=(
+    --prefix=/usr
+    --sysconfdir=/etc
+    --libexecdir=/usr/lib/qemu
+    --localstatedir=/var
+    --without-default-features
+    --enable-modules
+    --enable-slirp
+    --enable-libusb
+    --enable-sdl
+    --enable-gtk
+    --enable-opengl
+    --enable-virglrenderer
+    --enable-kvm
+    --enable-tcg
+    --enable-tools
+    --enable-vnc
+    --enable-vnc-jpeg
+    --enable-png
+    --enable-pixman
+    --enable-pipewire
+    --audio-drv-list=pipewire
+    --enable-linux-aio
+    --enable-linux-io-uring
+    --enable-seccomp
+    --enable-cap-ng
+    --enable-attr
+    --enable-zstd
+    --enable-vhost-user
+    --enable-vhost-kernel
+    --enable-vhost-net
+    --disable-werror
+  )
+  make qemu BUILD="$srcdir/build" QEMU_CONFIGURE="${configure_options[*]}"
+}
+
+_install_all() {
+  [[ -d "$srcdir/root" ]] && return
+  meson install -C "$srcdir/build/qemu" --destdir "$srcdir/root"
+  local r="$srcdir/root"
+  rm -rf "$r/var" "$r/usr/include"
+  # provided by seabios and edk2-ovmf
+  rm -f "$r/usr/share/qemu/"{bios,vgabios}* "$r/usr/share/qemu/"edk2-* "$r/usr/share/qemu/firmware/"*edk2*.json
+  # not for x86
+  local f
+  for f in dtb 'openbios-*' 'opensbi-*' 'palcode-*' 'hppa-firmware*' 'u-boot*' slof.bin skiboot.lid \
+           qemu_vga.ndrv pnv-pnor.bin 'npcm*' 'ast27x0*' 's390-*' 'QEMU,*' vof.bin vof-nvram.bin \
+           'hexagon*' qemu-nsis.bmp; do
+    rm -rf "$r/usr/share/qemu/"$f
+  done
+  # tools nobody here uses (Arch: qemu-tools, qemu-pr-helper, qemu-vmsr-helper, qemu-vhost-user-gpu)
+  rm -f "$r/usr/bin/"{elf2dmp,qemu-edid,qemu-keymap,qemu-pr-helper,qemu-vmsr-helper}
+  rm -f "$r/usr/lib/qemu/"{accel-qtest,hw-s390x-virtio-gpu-ccw}.so   # Arch: qemu-tests; s390x
+  rm -rf "$r/usr/lib/qemu/vhost-user-gpu" "$r/usr/share/qemu/vhost-user/50-qemu-gpu.json" "$r/usr/share/qemu/trace-events-all"
+  find "$r" -name .buildinfo -delete
+
+  # Reims: stage helper beside the binary, option ROM, guest kexts
+  install -Dm755 "$srcdir/target/dist-vulkan/bin/reims-vgpu-compile" "$r/usr/bin/reims-vgpu-compile"
+  install -Dm644 "$srcdir/reims-vgpu/firmware/prebuilt/ReimsGraphics.rom" "$r/usr/share/qemu/ReimsGraphics.rom"
+  local k
+  for k in "${_kexts[@]}"; do
+    install -Dm644 "$srcdir/reims-vgpu/guest/prebuilt/$k.kext/Contents/Info.plist" \
+      "$r/usr/share/reims-vgpu/kexts/$k.kext/Contents/Info.plist"
+    install -Dm644 "$srcdir/reims-vgpu/guest/prebuilt/$k.kext/Contents/MacOS/$k" \
+      "$r/usr/share/reims-vgpu/kexts/$k.kext/Contents/MacOS/$k"
+  done
+
+  install -Dm644 "$srcdir/bridge.conf" -t "$r/etc/qemu/"
+  install -Dm644 "$srcdir/qemu-sysusers.conf" "$r/usr/lib/sysusers.d/qemu.conf"
+  chmod u+s "$r/usr/lib/qemu/qemu-bridge-helper"   # https://bugs.archlinux.org/task/32565
+
+  (
+    cd "$r"
+    _pick qemu-img-reims-git usr/bin/qemu-{img,io,nbd,storage-daemon}
+    _pick qemu-system-x86-reims-git usr/bin/qemu-system-x86_64 usr/bin/reims-vgpu-compile \
+      usr/share/qemu/ReimsGraphics.rom usr/share/reims-vgpu
+    _pick qemu-system-x86-firmware-reims-git usr/share/qemu/{kvmvapic,{linuxboot,multiboot}_dma,pvh}.bin usr/share/qemu/qboot.rom
+    _pick qemu-audio-pipewire-reims-git usr/lib/qemu/audio-pipewire.so
+    _pick qemu-audio-sdl-reims-git usr/lib/qemu/audio-sdl.so
+    _pick qemu-hw-uefi-vars-reims-git usr/lib/qemu/hw-uefi-vars.so
+    _pick qemu-hw-display-virtio-gpu-reims-git usr/lib/qemu/hw-display-virtio-gpu.so
+    _pick qemu-hw-display-virtio-gpu-gl-reims-git usr/lib/qemu/hw-display-virtio-gpu-gl.so
+    _pick qemu-hw-display-virtio-gpu-pci-reims-git usr/lib/qemu/hw-display-virtio-gpu-pci.so
+    _pick qemu-hw-display-virtio-gpu-pci-gl-reims-git usr/lib/qemu/hw-display-virtio-gpu-pci-gl.so
+    _pick qemu-hw-display-virtio-vga-reims-git usr/lib/qemu/hw-display-virtio-vga.so
+    _pick qemu-hw-display-virtio-vga-gl-reims-git usr/lib/qemu/hw-display-virtio-vga-gl.so
+    _pick qemu-hw-usb-host-reims-git usr/lib/qemu/hw-usb-host.so
+    _pick qemu-ui-egl-headless-reims-git usr/lib/qemu/ui-egl-headless.so
+    _pick qemu-ui-gtk-reims-git usr/lib/qemu/ui-gtk.so
+    _pick qemu-ui-opengl-reims-git usr/lib/qemu/ui-opengl.so
+    _pick qemu-ui-sdl-reims-git usr/lib/qemu/ui-sdl.so
+    # every module must belong to a package above
+    if compgen -G 'usr/lib/qemu/*.so' >/dev/null; then echo "unpackaged modules:" usr/lib/qemu/*.so; exit 1; fi
+  )
+}
+
+_licenses() {
+  install -Dm644 "$srcdir/reims-vgpu/vendor/qemu/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
+
+_replace() {   # provides/conflicts/replaces the stock package of the same base name
+  local stock=${pkgname%-reims-git}
+  provides=("$stock=${pkgver%%.r*}" "$@")
+  conflicts=("$stock")
+}
+
+package_qemu-common-reims-git() {
+  pkgdesc="QEMU common files (Reims build)"
+  depends=(glibc glib2 libgcc libcap-ng)
+  backup=(etc/qemu/bridge.conf)
+  _replace
+  _install_all
+  cp -a "$srcdir/root/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-img-reims-git() {
+  pkgdesc="QEMU tooling for manipulating disk images (Reims build)"
+  depends=(glibc glib2 libgcc libaio liburing zstd)
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-system-x86-reims-git() {
+  pkgdesc="QEMU system emulator for x86 with reims-graphics-pci (Reims build)"
+  depends=(
+    "qemu-common-reims-git=$pkgver-$pkgrel"
+    "qemu-system-x86-firmware-reims-git=$pkgver-$pkgrel"
+    glibc glib2 libgcc pixman libaio libslirp liburing libseccomp
+    libjpeg-turbo libpng zstd dtc seabios edk2-ovmf
+    vulkan-icd-loader vulkan-driver
+  )
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-system-x86-firmware-reims-git() {
+  pkgdesc="Firmware for QEMU system emulator for x86 (Reims build)"
+  options=(!strip)
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-base-reims-git() {
+  pkgdesc="A basic QEMU setup for macOS VMs with Reims"
+  depends=(
+    "qemu-common-reims-git=$pkgver-$pkgrel"
+    "qemu-img-reims-git=$pkgver-$pkgrel"
+    "qemu-system-x86-reims-git=$pkgver-$pkgrel"
+  )
+  _replace "qemu=${pkgver%%.r*}"
+  _licenses
+}
+
+package_qemu-audio-pipewire-reims-git() {
+  pkgdesc="QEMU PipeWire audio driver (Reims build)"
+  depends=(glibc libpipewire "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-gpu-reims-git() {
+  pkgdesc="QEMU virtio-gpu display device (Reims build)"
+  depends=(glibc pixman "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-gpu-gl-reims-git() {
+  pkgdesc="QEMU virtio-gpu display device with OpenGL (virgl) (Reims build)"
+  depends=(glibc libgcc virglrenderer "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-gpu-pci-reims-git() {
+  pkgdesc="QEMU virtio-gpu PCI display device (Reims build)"
+  depends=("qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-gpu-pci-gl-reims-git() {
+  pkgdesc="QEMU virtio-gpu PCI display device with OpenGL (Reims build)"
+  depends=("qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-vga-reims-git() {
+  pkgdesc="QEMU virtio-vga display device (Reims build)"
+  depends=("qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-display-virtio-vga-gl-reims-git() {
+  pkgdesc="QEMU virtio-vga display device with OpenGL (Reims build)"
+  depends=("qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-usb-host-reims-git() {
+  pkgdesc="QEMU USB host device (Reims build)"
+  depends=(glibc libgcc libusb "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-ui-egl-headless-reims-git() {
+  pkgdesc="QEMU EGL headless display (Reims build)"
+  depends=(glibc pixman qemu-ui-opengl-reims-git=$pkgver-$pkgrel "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-ui-gtk-reims-git() {
+  pkgdesc="QEMU GTK display (Reims build)"
+  depends=(cairo gdk-pixbuf2 glib2 glibc gtk3 libepoxy libgcc libx11 pixman "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-ui-opengl-reims-git() {
+  pkgdesc="QEMU OpenGL display (Reims build)"
+  depends=(glibc libgcc libepoxy mesa pixman "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-ui-sdl-reims-git() {
+  pkgdesc="QEMU SDL display (Reims build)"
+  depends=(glib2 glibc libx11 pixman libepoxy sdl2 "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-audio-sdl-reims-git() {
+  pkgdesc="QEMU SDL audio driver (Reims build)"
+  depends=(glibc sdl2 "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
+
+package_qemu-hw-uefi-vars-reims-git() {
+  pkgdesc="QEMU UEFI vars handling (Reims build)"
+  depends=(glibc libgcc "qemu-common-reims-git=$pkgver-$pkgrel")
+  _replace
+  _install_all
+  cp -a "$srcdir/$pkgname/." "$pkgdir/"
+  _licenses
+}
