@@ -11,7 +11,7 @@
 #   replaces the stock package of the same base name, paths unchanged. Covers macOS VMs
 #   under kvmac and typical Linux guests (SDL/GTK/OpenGL, virtio-gpu + virgl, slirp,
 #   USB host); loadable modules get their own packages, as in Arch.
-# One pkgver for all: Reims' version and commit, since Reims pins the QEMU commit.
+# One pkgver for all: Reims' commit, since Reims pins the QEMU commit.
 
 pkgbase=reims-vgpu-git
 pkgname=(
@@ -36,7 +36,7 @@ pkgname=(
   qemu-ui-opengl-reims-git
   qemu-ui-sdl-reims-git
 )
-pkgver=0.1.0.r8823.g0dc2233
+pkgver=r8823.0dc2233
 pkgrel=1
 pkgdesc="Reims paravirtual Apple GPU and its QEMU fork"
 arch=(x86_64)
@@ -116,11 +116,10 @@ prepare() {
   cargo fetch   # Cargo.lock upstream lacks metal2vulkan; cargo adds it
 }
 
-# <Reims workspace version>.r<Reims commits>.g<Reims commit>
+# Reims has no release tags: r<commits>.<commit> (Arch VCS package guidelines)
 pkgver() {
   cd reims-vgpu
-  printf '%s.r%s.g%s' "$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)" \
-    "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
