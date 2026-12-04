@@ -69,6 +69,9 @@ makedepends=(
   wayland-protocols
   libxkbcommon
   libdecor
+  libxrandr     # X11 extensions SDL3 requires once it finds X11 (gtk3 brings libx11)
+  libxinerama
+  libxss
 )
 options=(!lto !debug)
 source=(
