@@ -37,7 +37,7 @@ pkgname=(
   qemu-ui-sdl-reims-git
 )
 pkgver=r8823.0dc2233
-pkgrel=1
+pkgrel=2
 pkgdesc="Reims paravirtual Apple GPU and its QEMU fork"
 arch=(x86_64)
 url="https://github.com/steelbrain/reims-vgpu"
@@ -119,7 +119,7 @@ prepare() {
 # Reims has no release tags: r<commits>.<commit> (Arch VCS package guidelines)
 pkgver() {
   cd reims-vgpu
-  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
 build() {
@@ -158,6 +158,22 @@ build() {
     --enable-vhost-user
     --enable-vhost-kernel
     --enable-vhost-net
+    # dependency-free features --without-default-features turns off
+    --enable-hmp
+    --enable-tpm
+    --enable-malloc-trim
+    --enable-membarrier
+    --enable-virtfs
+    --enable-qcow1
+    --enable-vdi
+    --enable-vhdx
+    --enable-vmdk
+    --enable-vpc
+    --enable-vvfat
+    --enable-qed
+    --enable-parallels
+    --enable-bochs
+    --enable-cloop
     --disable-werror
   )
   make qemu BUILD="$srcdir/build" QEMU_CONFIGURE="${configure_options[*]}"
