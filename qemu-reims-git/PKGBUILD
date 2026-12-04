@@ -63,6 +63,12 @@ makedepends=(
   libepoxy
   mesa
   virglrenderer
+  # Reims builds SDL3 from source (sdl3-sys) for its window
+  cmake
+  wayland
+  wayland-protocols
+  libxkbcommon
+  libdecor
 )
 options=(!lto !debug)
 source=(
@@ -248,7 +254,9 @@ package_qemu-system-x86-reims-git() {
     glibc glib2 libgcc pixman libaio libslirp liburing libseccomp
     libjpeg-turbo libpng zstd dtc seabios edk2-ovmf
     vulkan-icd-loader vulkan-driver
+    wayland libxkbcommon   # loaded by Reims' SDL3 window
   )
+  optdepends=('libdecor: client-side window decorations for the Reims window')
   _replace
   _install_all
   cp -a "$srcdir/$pkgname/." "$pkgdir/"
