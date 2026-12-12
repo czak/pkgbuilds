@@ -1,0 +1,54 @@
+# Maintainer: Maxime Gauduin <alucryd@archlinux.org>
+# Contributor: Andri Yngvason <andri@yngvason.is>
+# Arch's wayvnc, plus a patch: a client-driven resize keeps the headless output's
+# position instead of moving it to 0,0 (https://github.com/any1/wayvnc/issues/453)
+
+pkgname=wayvnc-anchored
+pkgver=0.10.2
+pkgrel=1
+pkgdesc='VNC server for wlroots-based Wayland compositors (resizes keep the output in place)'
+arch=(x86_64)
+url=https://github.com/any1/wayvnc
+license=(ISC)
+provides=("wayvnc=${pkgver}")
+conflicts=(wayvnc)
+depends=(
+  glibc
+  jansson
+  libaml.so
+  libdrm
+  libneatvnc.so
+  libpixman-1.so
+  libxkbcommon.so
+  mesa
+  wayland
+)
+makedepends=(
+  git
+  meson
+  ninja
+  pam
+  scdoc
+)
+optdepends=('pam: PAM authentication')
+source=(git+https://github.com/any1/wayvnc.git#tag=v${pkgver}
+        keep-output-position.patch)
+b2sums=('3b9ce6e8a8efd90edc983910c663b0898b9a467a3481a4fa71337c4dd1c15f3dba90066db359b4af7cae78824c769a7115a8cf3125c80aee4683fe24fe77a6bf'
+        '27d91d28b892d4208d9501099e8f72819a21980b1d3161930634744ed58aa21451d1f1684d8bd4c63418449d2b8a4bbb6494b2f389213e989a44f892902f60ee')
+
+prepare() {
+  patch -d wayvnc -Np1 < keep-output-position.patch
+}
+
+build() {
+  arch-meson wayvnc build \
+    -Dman-pages=enabled \
+    -Dpam=enabled
+  meson compile -C build
+}
+
+package() {
+  DESTDIR="${pkgdir}" meson install -C build
+  install -Dm 644 wayvnc/wayvnc.pam "${pkgdir}"/etc/pam.d/wayvnc
+  install -Dm 644 wayvnc/COPYING -t "${pkgdir}"/usr/share/licenses/${pkgname}
+}

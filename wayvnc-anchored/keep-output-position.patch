@@ -1,0 +1,16 @@
+diff --git a/src/output-management.c b/src/output-management.c
+index a70934c..3f95d95 100644
+--- a/src/output-management.c
++++ b/src/output-management.c
+@@ -370,8 +370,10 @@ bool wlr_output_manager_resize_output(struct output* output,
+ 		wlr_output_manager_start_config();
+ 	if (!config)
+ 		return false;
++	/* Keep the output where it is: 0,0 would put it on top of any
++	 * other output there. */
+ 	if (!wlr_output_manager_configure_output(config, output, width, height,
+-				0, 0))
++				output->state.x, output->state.y))
+ 		return false;
+ 	return wlr_output_manager_commit_config(config);
+ }
