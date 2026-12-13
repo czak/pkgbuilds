@@ -1,0 +1,26 @@
+# Maintainer: Łukasz Adamczak <lukasz@czak.pl>
+
+pkgname=trident-led
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Front RGB LED control for the MSI MPG H410/H510 Trident 3 (NCT6687D EC)"
+arch=(any)
+license=(MIT)
+depends=(python)
+backup=(etc/trident-led.conf)
+install=trident-led.install
+source=(trident-led
+        trident-led.conf
+        trident-led.service
+        LICENSE)
+sha256sums=('b5b6848e5a9087cb84a4ad0ada409ec9c81258c40894a94bf13527b671ede591'
+            'a26a7469cce5e24b50e878b86132de403a636cf20d5c22169f9a7ebee409857c'
+            '0148537275575e5bb5ca9bf48350447b02eda97884fd946d969aa8fc1121e1c9'
+            'd51c0decc38eb15bfeb13655e038c80385188976306b4a5f278adf0707e44c67')
+
+package() {
+  install -Dm755 trident-led "$pkgdir/usr/bin/trident-led"
+  install -Dm644 trident-led.conf "$pkgdir/etc/trident-led.conf"
+  install -Dm644 trident-led.service "$pkgdir/usr/lib/systemd/system/trident-led.service"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

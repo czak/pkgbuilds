@@ -1,0 +1,8 @@
+post_install() {
+  echo ":: Enable with: systemctl enable --now trident-led.service"
+  echo ":: Settings: /etc/trident-led.conf"
+}
+
+post_upgrade() {
+  systemctl try-restart trident-led.service >/dev/null 2>&1 || true
+}

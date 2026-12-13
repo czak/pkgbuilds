@@ -1,0 +1,198 @@
+#!/usr/bin/python3 -I
+"""Front RGB LED control for the MSI MPG H410/H510 Trident 3 desktop.
+
+The LED is driven by the embedded EC of the Nuvoton NCT6687D Super I/O.
+Register map taken from MSI Dragon Center (LEDKeeper2, chip "SIO6687"):
+
+  EC 0x8B0  bits 0-1: mode  1 = rainbow (firmware default)
+                            2 = built-in effect
+                            3 = solid color from 0x8B2..0x8B7
+            bit 7:    sleep effect (red wave while suspended)
+  EC 0x8B2..0x8B4  R, G, B
+  EC 0x8B5..0x8B7  R, G, B (MSI always writes the same color here)
+
+"Off" is mode 3 with color 000000, as in MSI's software. The EC forgets
+everything on power-on and switches back to the rainbow after resume, so
+trident-led.service re-applies /etc/trident-led.conf at boot and after sleep.
+
+usage: trident-led status
+       trident-led apply            apply /etc/trident-led.conf
+       trident-led off
+       trident-led color RRGGBB
+       trident-led rainbow
+       trident-led sleepfx on|off
+"""
+import os
+import re
+import sys
+
+CONFIG = "/etc/trident-led.conf"
+SUPPORTED_PRODUCTS = ("MPG H410 Trident 3", "MPG H510 Trident 3")
+SIO = 0x4E              # Super I/O config port
+CHIP_ID = 0xD592        # NCT6687D
+EC_LDN = 0x0B           # EC logical device
+MODE_REG = 0x8B0
+COLOR_REGS = range(0x8B2, 0x8B8)
+
+
+def die(msg):
+    sys.exit(f"trident-led: {msg}")
+
+
+def check_machine():
+    try:
+        with open("/sys/class/dmi/id/product_name") as f:
+            product = f.read().strip()
+    except OSError:
+        product = ""
+    if not product.startswith(SUPPORTED_PRODUCTS):
+        die(f"unsupported machine {product!r}, refusing to touch the hardware")
+
+
+class EC:
+    def __init__(self):
+        try:
+            self.fd = os.open("/dev/port", os.O_RDWR)
+        except PermissionError:
+            die("needs root (access to /dev/port)")
+        self.base = self._find_base()
+
+    def _outb(self, port, val):
+        os.lseek(self.fd, port, os.SEEK_SET)
+        os.write(self.fd, bytes([val]))
+
+    def _inb(self, port):
+        os.lseek(self.fd, port, os.SEEK_SET)
+        return os.read(self.fd, 1)[0]
+
+    def _cr(self, reg):
+        self._outb(SIO, reg)
+        return self._inb(SIO + 1)
+
+    def _find_base(self):
+        self._outb(SIO, 0x87)           # enter config mode
+        self._outb(SIO, 0x87)
+        try:
+            chip = (self._cr(0x20) << 8) | self._cr(0x21)
+            if chip != CHIP_ID:
+                die(f"unexpected Super I/O chip 0x{chip:04x}, expected NCT6687D")
+            old_ldn = self._cr(0x07)
+            self._outb(SIO, 0x07)
+            self._outb(SIO + 1, EC_LDN)
+            base = (self._cr(0x60) << 8) | self._cr(0x61)
+            self._outb(SIO, 0x07)
+            self._outb(SIO + 1, old_ldn)
+        finally:
+            self._outb(SIO, 0xAA)       # exit config mode
+        if base in (0, 0xFFFF):
+            die("EC base address not set")
+        return base
+
+    def _select(self, reg):
+        self._outb(self.base + 4, 0xFF)
+        self._outb(self.base + 4, reg >> 8)
+        self._outb(self.base + 5, reg & 0xFF)
+
+    def read(self, reg):
+        self._select(reg)
+        return self._inb(self.base + 6)
+
+    def write(self, reg, val):
+        self._select(reg)
+        self._outb(self.base + 6, val)
+
+
+def set_mode(ec, mode):
+    ec.write(MODE_REG, (ec.read(MODE_REG) & 0xEC) | mode)
+
+
+def set_color(ec, rgb):
+    set_mode(ec, 3)
+    r, g, b = rgb
+    for reg, val in zip(COLOR_REGS, (r, g, b, r, g, b)):
+        ec.write(reg, val)
+
+
+def set_sleepfx(ec, on):
+    val = ec.read(MODE_REG)
+    ec.write(MODE_REG, (val | 0x80) if on else (val & 0x7F))
+
+
+def parse_color(text):
+    h = text.strip().lstrip("#")
+    if len(h) != 6:
+        die(f"bad color {text!r}, expected RRGGBB")
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        die(f"bad color {text!r}, expected RRGGBB")
+
+
+def parse_onoff(text):
+    if text not in ("on", "off"):
+        die(f"bad value {text!r}, expected on or off")
+    return text == "on"
+
+
+def read_config():
+    cfg = {"LED": "off", "SLEEP": "off"}
+    try:
+        with open(CONFIG) as f:
+            for lineno, line in enumerate(f, 1):
+                line = re.sub(r"(^|\s)#.*", "", line).strip()   # "#" also starts a color
+                if not line:
+                    continue
+                key, sep, val = line.partition("=")
+                key = key.strip().upper()
+                if not sep or key not in cfg:
+                    die(f"{CONFIG}:{lineno}: cannot parse {line!r}")
+                cfg[key] = val.strip().strip("\"'").lower()
+    except FileNotFoundError:
+        pass
+    return cfg
+
+
+def apply_led(ec, value):
+    if value == "off":
+        set_color(ec, (0, 0, 0))
+    elif value == "rainbow":
+        set_mode(ec, 1)
+    else:
+        set_color(ec, parse_color(value))
+
+
+def status(ec):
+    m = ec.read(MODE_REG)
+    c = [ec.read(r) for r in COLOR_REGS]
+    mode = {1: "rainbow", 2: "built-in effect", 3: "solid color"}.get(m & 3, "?")
+    print(f"mode {m & 3} ({mode}), color #{c[0]:02x}{c[1]:02x}{c[2]:02x}, "
+          f"sleep effect {'on' if m & 0x80 else 'off'}  [EC 0x{MODE_REG:03X}=0x{m:02x}]")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    cmd, args = argv[0], argv[1:]
+    nargs = {"status": 0, "apply": 0, "off": 0, "rainbow": 0, "color": 1, "sleepfx": 1}
+    if nargs.get(cmd) != len(args):
+        die(f"bad usage, see 'trident-led --help'")
+    check_machine()
+    ec = EC()
+    if cmd == "apply":
+        cfg = read_config()
+        apply_led(ec, cfg["LED"])
+        set_sleepfx(ec, parse_onoff(cfg["SLEEP"]))
+    elif cmd == "off":
+        set_color(ec, (0, 0, 0))
+    elif cmd == "rainbow":
+        set_mode(ec, 1)
+    elif cmd == "color":
+        set_color(ec, parse_color(args[0]))
+    elif cmd == "sleepfx":
+        set_sleepfx(ec, parse_onoff(args[0]))
+    status(ec)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
