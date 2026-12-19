@@ -1,0 +1,36 @@
+# autologin (https://git.sr.ht/~kennylevinsen/autologin): starts a command as a user in a
+# PAM/logind session at boot, no greeter. Pinned to master: 1.0.0 is from 2020 and lacks the
+# utmpx support and the removal of VT handling (left to the compositor via logind/seatd).
+# The unit's ExecStart is a placeholder: set user and command with a drop-in
+# (systemctl edit autologin), then systemctl enable autologin.
+
+pkgname=autologin
+pkgver=1.0.0.r4.gd0ddbe0
+pkgrel=1
+_commit=d0ddbe07c7b046af40ae3d59a7986c582ee489bd
+pkgdesc='Log a user in automatically and start a command, e.g. a Wayland compositor'
+arch=(x86_64)
+url=https://git.sr.ht/~kennylevinsen/autologin
+license=(GPL-3.0-only)
+depends=(glibc pam)
+makedepends=(git meson)
+backup=(etc/pam.d/autologin)
+source=(git+https://git.sr.ht/~kennylevinsen/autologin#commit=${_commit}
+        autologin.pam)
+b2sums=('1c0b8a322133cd5e3b1dfad5071c9d2b79c64a98d6febcaedaf9e90c0fe045a057d9cb14b4936cc764fee9750bccadd9608892ca3765ac16151b087a621cc176'
+        'a78f2f733ea7b246ed41460873b14e0860dd54527fac8f9ca5bae5a48febe18a29fdb6bc920dd9fc3248ebd1d9940b39dfc682735afc53188339e86c0c2f3afc')
+
+prepare() {
+  sed -i 's|^ExecStart=.*|ExecStart=/usr/bin/autologin username start-command|' autologin/autologin.service
+}
+
+build() {
+  arch-meson autologin build -Dutmpx-enabled=true
+  meson compile -C build
+}
+
+package() {
+  DESTDIR="${pkgdir}" meson install -C build
+  install -Dm 644 autologin/autologin.service -t "${pkgdir}"/usr/lib/systemd/system
+  install -Dm 644 autologin.pam "${pkgdir}"/etc/pam.d/autologin
+}
